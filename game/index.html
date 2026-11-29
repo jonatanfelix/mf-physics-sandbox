@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scrapline — a salvage-yard physics sandbox</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="stage" data-mode="title">
+  <canvas id="yard" width="1280" height="720" aria-label="Scrapline: a 2D salvage-yard physics sandbox. Drag to build beams and parts, press Space to run the simulation, use the arrow keys and W to drive."></canvas>
+
+  <div id="hud">
+    <header id="topbar">
+      <div id="brand">
+        <span class="brand-name">SCRAPLINE</span>
+        <span class="brand-sub">SALVAGE YARD · PHYSICS DIVISION</span>
+      </div>
+      <div id="contract">
+        <span id="contract-tag">HAULAGE 01</span>
+        <div class="contract-copy">
+          <strong id="contract-name">Drop Zone</strong>
+          <span id="objective">Deliver the freight case to the beacon pad.</span>
+        </div>
+      </div>
+      <div id="meters">
+        <div class="meter"><span class="meter-label">MODE</span><b id="mode-label">EDIT</b></div>
+        <div class="meter"><span class="meter-label">PARTS</span><b id="bodies">0</b></div>
+        <div class="meter stress"><span class="meter-label">WELD STRESS</span><span class="bar"><i id="stress-bar"></i></span><b id="stress">0%</b></div>
+        <div class="meter"><span class="meter-label">CLOCK</span><b id="clock">0.0s</b></div>
+      </div>
+    </header>
+
+    <aside id="objective-card">
+      <span class="card-kicker">CONTRACT BRIEF</span>
+      <strong>Objective</strong>
+      <p id="objective-line">Deliver the freight case to the beacon pad.</p>
+      <p id="objective-state">FREIGHT IN TRANSIT</p>
+      <span class="card-note">Press <kbd>SPACE</kbd> to start the simulation.</span>
+    </aside>
+
+    <div id="result">PHYSICS PAUSED</div>
+    <div id="toast"></div>
+
+    <div id="toolbar">
+      <div id="parts" role="toolbar" aria-label="Parts"></div>
+      <div id="actions">
+        <button id="run" class="action primary" type="button">RUN TEST <kbd>SPACE</kbd></button>
+        <button id="erase" class="action" type="button">ERASE <kbd>X</kbd></button>
+        <button id="reset" class="action" type="button">RESET <kbd>R</kbd></button>
+        <button id="title-toggle" class="action ghost" type="button">CONTRACTS</button>
+      </div>
+      <div id="hint">DRAG a beam to stretch it · <kbd>Q</kbd><kbd>E</kbd> rotate · right-click erases · arrow keys drive wheels · <kbd>W</kbd> fires thrusters</div>
+    </div>
+  </div>
+
+  <div id="title">
+    <div id="title-inner">
+      <div class="title-left">
+        <span class="eyebrow">MAKEFUN YARD No. 09 · DUSK SHIFT</span>
+        <h1>SCRAP<span>LINE</span></h1>
+        <p class="tagline">Bolt it. Break it. Deliver it.</p>
+        <p class="title-blurb">A salvage-yard physics sandbox with six parts, real rigid bodies, weldable steel
+          and a pit that eats anything you get wrong. Take a contract, or build something stupid
+          and find out if it holds.</p>
+        <button id="enter" class="enter" type="button">ENTER THE YARD <span>▶</span></button>
+        <span id="title-count">0 / 4 CONTRACTS CLEARED</span>
+      </div>
+      <div class="title-right">
+        <span class="board-label">CONTRACT BOARD</span>
+        <div id="mission-board"></div>
+      </div>
+      <div class="title-controls">
+        <span><kbd>DRAG</kbd> stretch a beam</span>
+        <span><kbd>1</kbd>–<kbd>6</kbd> pick a part</span>
+        <span><kbd>SPACE</kbd> run / pause</span>
+        <span><kbd>A</kbd><kbd>D</kbd> drive wheels</span>
+        <span><kbd>W</kbd> thrusters</span>
+        <span><kbd>R</kbd> reset</span>
+        <span class="build-note">built with a hand-written rigid-body engine · no images, no sound files, no network</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="complete" class="is-hidden">
+    <div class="complete-card">
+      <span class="eyebrow">YARD LOG · SHIFT CLOSED</span>
+      <h2 id="complete-title">CONTRACT COMPLETE</h2>
+      <p id="complete-copy">Freight delivered intact. Clean hands, paid hands.</p>
+      <div class="complete-stats">
+        <div><span>RUN TIME</span><b id="complete-time">0.0s</b></div>
+        <div><span>PARTS BOLTED</span><b id="complete-parts">0</b></div>
+      </div>
+      <div class="complete-actions">
+        <button id="next" class="action primary" type="button">NEXT CONTRACT</button>
+        <button id="again" class="action" type="button">REBUILD</button>
+        <button id="stay" class="action" type="button">STAY IN YARD</button>
+      </div>
+    </div>
+  </div>
+
+  <p id="status" role="status" aria-live="polite"></p>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

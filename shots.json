@@ -1,0 +1,6 @@
+[
+  { "name": "1-yard.jpg", "query": "?shot=cover" },
+  { "name": "2-collapse.jpg", "query": "?shot=collapse" },
+  { "name": "3-title.jpg", "query": "?shot=title" },
+  { "name": "4-stress.jpg", "query": "?shot=stress" }
+]
