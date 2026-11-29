@@ -8,8 +8,9 @@ import { renderScene } from './render.js';
 import { YardAudio } from './audio.js';
 import { Input } from './input.js';
 import { UI } from './ui.js';
-import { PART_ORDER, PARTS } from './parts.js';
+import { PART_ORDER, PARTS, REPAIR_COST } from './parts.js';
 import { setupShowcase } from './showcase.js';
+import { jointAnchor } from './physics.js';
 
 const FIXED_STEP = 1 / 120;
 const MAX_STEPS = 8;
@@ -39,6 +40,9 @@ class Game {
     this.runStartedAt = 0;
     this.placed = 0;
     this.selected = 'drop';
+    this.tool = 'build';
+    this.selectedJoint = null;
+    this.pointer = { x: 640, y: 400 };
     this.lastThud = 0;
     this.announced = { complete: false, failed: false };
     this.frames = 0;
@@ -83,12 +87,15 @@ class Game {
     this.accumulator = 0;
     this.runStartedAt = 0;
     this.placed = 0;
+    this.tool = 'build';
+    this.selectedJoint = null;
     this.announced = { complete: false, failed: false };
     this.effects.reset();
     this.wireWorld();
     this.ui.setLevel(this.level);
     this.ui.setMode(this.mode);
     this.ui.setSelected(this.builder.kind, this.builder.erase);
+    this.ui.setRepair(false);
     this.ui.hideComplete();
   }
 
@@ -101,12 +108,16 @@ class Game {
         this.audio.thud(force);
       }
     };
-    world.onBreak = (joint, a, b, ratio) => {
-      const wx = (a.x + b.x) / 2;
-      const wy = (a.y + b.y) / 2;
-      this.effects.jointBreak(wx, wy);
+    world.onBreak = (joint) => {
+      const at = jointAnchor(joint);
+      this.effects.jointBreak((at.ax + at.bx) / 2, (at.ay + at.by) / 2);
       this.audio.crack();
-      if (ratio > 1.6 && this.mode === 'run') this.ui.toast('WELD TORN', 'warn');
+      // Select the break so the joint meter reads BROKEN and the repair cost is on screen.
+      this.selectedJoint = joint;
+      if (this.mode === 'run') {
+        const cost = joint.type === 'revolute' ? REPAIR_COST.axle : REPAIR_COST.weld;
+        this.ui.toast(`${joint.type === 'revolute' ? 'AXLE' : 'WELD'} TORN — F REPAIRS FOR ${cost} SCRAP`, 'warn');
+      }
     };
     world.onDestroy = (body) => {
       this.effects.destroy(body.x, body.y, KIND_COLORS[body.kind] ?? '#9a8a74');
@@ -121,8 +132,8 @@ class Game {
   maxStress() {
     let max = 0;
     for (const joint of this.world.joints) {
-      if (!Number.isFinite(joint.breakForce) || joint.breakForce <= 0) continue;
-      max = Math.max(max, joint.stress / joint.breakForce);
+      if (joint.dead || !Number.isFinite(joint.breakForce) || joint.breakForce <= 0) continue;
+      max = Math.max(max, joint.load ?? joint.stress / joint.breakForce);
     }
     return Math.min(1, max);
   }
@@ -153,7 +164,7 @@ class Game {
 
     const idleRate = this.frozen ? 0.25 : this.mode === 'run' ? 1 : 0.55;
     this.effects.update(dt * idleRate);
-    if (this.mode === 'edit') this.builder.refreshGhost();
+    if (this.mode === 'edit' && this.tool === 'build') this.builder.refreshGhost();
     this.ui.update(dt);
     renderScene(this.ctx, this);
     this.frames += 1;
@@ -168,7 +179,7 @@ class Game {
       const pad = this.level.pad;
       this.effects.celebrate(pad === null ? 700 : pad.x, pad === null ? 320 : pad.y - 20);
       this.audio.success();
-      this.ui.markClear(this.level.id);
+      this.ui.markClear(this.level.id, this.elapsed);
       this.ui.showComplete(this.level, { time: this.elapsed, parts: this.placed });
     }
     if (mission.failed && !this.announced.failed) {
@@ -178,26 +189,44 @@ class Game {
   }
 
   movePointer(x, y) {
+    this.pointer.x = x;
+    this.pointer.y = y;
+    if (this.tool === 'repair') {
+      // Hovering a weld reads its stress on the joint meter; no click needed to inspect.
+      const target = this.world.nearestJoint({ x, y }, 46);
+      this.builder.ghost = null;
+      if (target !== null) this.selectedJoint = target.joint;
+      return;
+    }
     this.builder.move(x, y);
   }
 
   pointerDown(x, y) {
+    this.pointer.x = x;
+    this.pointer.y = y;
+    if (this.tool === 'repair') {
+      this.repairAt(x, y);
+      return;
+    }
     if (this.mode !== 'edit') return;
     this.builder.down(x, y);
   }
 
   pointerUp(x, y) {
-    if (this.mode !== 'edit') return;
+    if (this.tool === 'repair' || this.mode !== 'edit') return;
     const result = this.builder.up(x, y);
-    if (result !== null) {
-      this.placed = this.builder.placed;
-      this.audio.place();
-      this.effects.dust(result.body.x, result.body.y, 5, 0.6);
+    if (result === null) return;
+    if (result.error === 'scrap') {
+      this.ui.toast(`NOT ENOUGH SCRAP — ${result.need} NEEDED`, 'warn');
+      return;
     }
+    this.placed = this.builder.placed;
+    this.audio.place();
+    this.effects.dust(result.body.x, result.body.y, 5, 0.6);
   }
 
   eraseAt(x, y) {
-    if (this.mode !== 'edit') return;
+    if (this.tool !== 'build' || this.mode !== 'edit') return;
     const body = this.builder.eraseAt(x, y);
     if (body !== null) {
       this.effects.dust(body.x, body.y, 6, 0.7);
@@ -205,12 +234,71 @@ class Game {
     }
   }
 
+  /**
+   * The repair tool: re-lay a snapped weld/axle in place, or patch a cracked part, paid in scrap.
+   * It works while the simulation runs, so a failing build can be saved mid-collapse.
+   */
+  repairAt(x, y) {
+    const target = this.world.nearestJoint({ x, y }, 46);
+    if (target !== null) {
+      this.selectedJoint = target.joint;
+      if (!target.broken) {
+        this.ui.toast('JOINT SELECTED — WATCH ITS STRESS, OR PRESS F TO LEAVE REPAIR');
+        return;
+      }
+      const cost = target.joint.type === 'revolute' ? REPAIR_COST.axle : REPAIR_COST.weld;
+      if (this.level.scrap < cost) {
+        this.ui.toast(`NEED ${cost} SCRAP TO RE-LAY THIS JOINT`, 'warn');
+        return;
+      }
+      const repaired = this.world.repairJoint(target.joint);
+      if (repaired === null) {
+        this.ui.toast('CANNOT REPAIR — A PART WAS DESTROYED', 'warn');
+        return;
+      }
+      this.level.scrap -= cost;
+      this.selectedJoint = repaired;
+      this.effects.sparks(target.x, target.y, 16, 1.4);
+      this.audio.repair();
+      this.ui.toast(`${repaired.type === 'revolute' ? 'AXLE' : 'WELD'} RE-LAID — ${cost} SCRAP`);
+      return;
+    }
+    const body = this.world.nearestBody({ x, y }, 30, (b) => b.health < b.maxHealth);
+    if (body !== null) {
+      const cost = Math.max(2, Math.ceil(REPAIR_COST.part * (1 - body.health / body.maxHealth)));
+      if (this.level.scrap < cost) {
+        this.ui.toast(`NEED ${cost} SCRAP TO PATCH THIS PART`, 'warn');
+        return;
+      }
+      this.world.repairBody(body);
+      this.level.scrap -= cost;
+      this.effects.sparks(body.x, body.y, 12, 1);
+      this.audio.repair();
+      this.ui.toast(`PART PATCHED — ${cost} SCRAP`);
+      return;
+    }
+    this.ui.toast('NOTHING TO REPAIR HERE', 'warn');
+  }
+
+  toggleRepair() {
+    this.tool = this.tool === 'repair' ? 'build' : 'repair';
+    this.builder.cancel();
+    this.ui.setRepair(this.tool === 'repair');
+    this.ui.toast(this.tool === 'repair'
+      ? 'REPAIR MODE — CLICK A CRACKED WELD OR PART; IT COSTS SCRAP'
+      : 'BUILD MODE — DRAG PARTS INTO PLACE');
+  }
+
   selectPart(kind) {
+    this.tool = 'build';
+    this.ui.setRepair(false);
     this.builder.selectPart(kind);
     this.ui.setSelected(kind, false);
   }
 
   toggleErase() {
+    this.tool = 'build';
+    this.ui.setRepair(false);
     this.builder.toggleErase();
     this.ui.setSelected(this.builder.kind, this.builder.erase);
   }
@@ -268,8 +356,11 @@ class Game {
 
   showTitle() {
     this.mode = 'title';
+    this.tool = 'build';
+    this.selectedJoint = null;
     this.builder.cancel();
     this.ui.setMode('edit');
+    this.ui.setRepair(false);
     this.ui.showTitle();
   }
 
@@ -291,6 +382,10 @@ class Game {
     }
     if (key === 'x') {
       this.toggleErase();
+      return;
+    }
+    if (key === 'f') {
+      this.toggleRepair();
       return;
     }
     if (key === 'escape') {

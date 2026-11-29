@@ -1,6 +1,6 @@
 // Build mode: the ghost that follows the pointer, grid snapping, stretch-to-length beams,
 // auto-bolting a placed part to its neighbours, and the eraser. It never runs physics itself.
-import { makePart } from './parts.js';
+import { PARTS, makePart } from './parts.js';
 import { collide } from './physics.js';
 
 const GRID = 10;
@@ -83,6 +83,8 @@ export class Builder {
   eraseAt(x, y) {
     const body = this.world.nearestBody({ x, y }, 26);
     if (body === null || body.kind === 'cargo' || body.kind === 'target') return null;
+    // Tearing a part down mid-contract salvages half its scrap: rebuilding is a real choice.
+    this.level.scrap += Math.floor((PARTS[body.kind]?.cost ?? 0) / 2);
     this.world.removeBody(body);
     this.refreshGhost();
     return body;
@@ -155,10 +157,13 @@ export class Builder {
   commit() {
     if (this.ghost === null || this.ghost.valid !== true || this.ghost.tool !== 'part') return null;
     const g = this.ghost;
+    const cost = PARTS[g.kind]?.cost ?? 0;
+    if (this.level.scrap < cost) return { error: 'scrap', need: cost };
     const body = this.world.addPart(g.kind, g.x, g.y, g.angle, g.length);
     const joints = this.world.autoJoin(body);
+    this.level.scrap -= cost;
     this.placed += 1;
     this.refreshGhost();
-    return { body, joints };
+    return { body, joints, cost };
   }
 }

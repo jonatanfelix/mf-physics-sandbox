@@ -319,6 +319,10 @@ export class WeldJoint {
     this.angleOffset = b.angle - a.angle;
     this.breakForce = Infinity;
     this.stress = 0;
+    this.load = 0;
+    this.peak = 0;
+    this.fatigue = 0;
+    this.broken = false;
     this.spark = 0;
   }
 
@@ -382,6 +386,10 @@ export class RevoluteJoint {
     this.noReaction = options.noReaction ?? false;
     this.breakForce = Infinity;
     this.stress = 0;
+    this.load = 0;
+    this.peak = 0;
+    this.fatigue = 0;
+    this.broken = false;
     this.spark = 0;
   }
 
@@ -436,6 +444,18 @@ export class RevoluteJoint {
       }
     }
   }
+}
+
+/** The world-space point an intact joint is pinned at, for drawing, selecting and repairing. */
+export function jointAnchor(joint) {
+  const ra = rotateTo(joint.localA.x, joint.localA.y, joint.a.angle);
+  const rb = rotateTo(joint.localB.x, joint.localB.y, joint.b.angle);
+  return {
+    ax: joint.a.x + ra.x,
+    ay: joint.a.y + ra.y,
+    bx: joint.b.x + rb.x,
+    by: joint.b.y + rb.y,
+  };
 }
 
 export function wrapAngle(a) {

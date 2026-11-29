@@ -28,7 +28,7 @@ const SHOTS = [
   ['1-yard', '?shot=cover'],
   ['2-collapse', '?shot=collapse'],
   ['3-title', '?shot=title'],
-  ['4-stress', '?shot=stress'],
+  ['4-repair', '?shot=repair'],
 ];
 
 (async () => {
@@ -58,6 +58,15 @@ const SHOTS = [
         cargo: g.level.cargo ? [Math.round(g.level.cargo.x), Math.round(g.level.cargo.y)] : null,
         done: g.level.mission.down,
         complete: g.level.mission.complete,
+        scars: world.scars.length,
+        broken: world.scars.map((s) => [Math.round(s.x), Math.round(s.y)]),
+        selected: g.selectedJoint ? {
+          type: g.selectedJoint.type,
+          broken: world.scars.some((s) => s.joint === g.selectedJoint),
+          peak: Number((g.selectedJoint.peak ?? 0).toFixed(2)),
+        } : null,
+        scrap: g.level.scrap,
+        tool: g.tool,
       };
     });
     console.log(name, 'ready=', ready, JSON.stringify(stats));

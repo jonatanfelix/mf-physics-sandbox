@@ -64,32 +64,61 @@ export class UI {
       <span class="mission-tag">${level.tag}</span>
       <strong>${level.name}</strong>
       <span class="mission-brief">${level.brief}</span>
-      <span class="mission-clear">${this.isClear(level.id) ? 'CLEARED' : 'OPEN'}</span>
+      <span class="mission-progress"><span class="mission-bar"><i></i></span><b class="mission-count"></b></span>
+      <span class="mission-clear">OPEN</span>
     </button>`).join('');
     this.refreshMissionBadges();
   }
 
   isClear(id) {
-    return this.progress[id] === true;
+    const value = this.progress[id];
+    return value === true || (typeof value === 'object' && value !== null && value.cleared === true);
   }
 
-  markClear(id) {
-    if (this.progress[id] === true) return;
-    this.progress[id] = true;
+  markClear(id, seconds = 0) {
+    const previous = this.progress[id];
+    const best = typeof previous === 'object' && previous !== null ? previous.best ?? Infinity : Infinity;
+    this.progress[id] = { cleared: true, best: Math.min(best, seconds) };
     saveProgress(this.progress);
     this.refreshMissionBadges();
   }
 
+  /** Where a contract stands: live counters while it is loaded, else its saved cleared state. */
+  progressOf(def) {
+    const live = this.game.level !== null && this.game.level.id === def.id ? this.game.level : null;
+    const target = def.goal?.target ?? 0;
+    if (def.goal?.kind === 'free') return { done: 0, target: 0, sandbox: true };
+    if (live !== null) {
+      const done = def.goal.kind === 'crates' ? live.mission.down : live.mission.complete ? 1 : 0;
+      return { done, target, sandbox: false };
+    }
+    return { done: this.isClear(def.id) ? target : 0, target, sandbox: false };
+  }
+
   refreshMissionBadges() {
-    document.querySelectorAll('.mission').forEach((button) => {
-      const id = button.dataset.level;
-      const clear = button.querySelector('.mission-clear');
-      if (clear !== null) clear.textContent = this.isClear(id) ? 'CLEARED' : 'OPEN';
-      button.classList.toggle('is-clear', this.isClear(id));
-    });
-    const done = Object.keys(this.progress).filter((key) => this.progress[key] === true).length;
+    let done = 0;
+    let next = null;
+    for (const def of LEVELS) {
+      const button = document.querySelector(`.mission[data-level="${def.id}"]`);
+      const clear = this.isClear(def.id);
+      if (clear) done += 1;
+      else if (next === null) next = def.name;
+      if (button === null) continue;
+      const state = button.querySelector('.mission-clear');
+      if (state !== null) state.textContent = clear ? 'CLEARED' : 'OPEN';
+      const progress = this.progressOf(def);
+      const fill = button.querySelector('.mission-bar i');
+      const count = button.querySelector('.mission-count');
+      if (fill !== null) fill.style.width = progress.sandbox ? '100%' : `${Math.min(100, (progress.done / Math.max(1, progress.target)) * 100)}%`;
+      if (count !== null) {
+        count.textContent = progress.sandbox
+          ? 'SANDBOX'
+          : `${progress.done}/${progress.target}${this.progress[def.id]?.best !== undefined ? ` · BEST ${this.progress[def.id].best.toFixed(1)}s` : ''}`;
+      }
+      button.classList.toggle('is-clear', clear);
+    }
     const counter = document.getElementById('title-count');
-    if (counter !== null) counter.textContent = `${done} / ${LEVELS.length} CONTRACTS CLEARED`;
+    if (counter !== null) counter.textContent = `${done} / ${LEVELS.length} CONTRACTS CLEARED${next === null ? ' · YARD MASTERED' : ` · NEXT: ${next.toUpperCase()}`}`;
   }
 
   bind() {
@@ -101,6 +130,7 @@ export class UI {
       });
     });
     document.getElementById('run').addEventListener('click', () => game.toggleRun());
+    document.getElementById('repair').addEventListener('click', () => game.toggleRepair());
     document.getElementById('erase').addEventListener('click', () => game.toggleErase());
     document.getElementById('reset').addEventListener('click', () => game.resetLevel());
     document.getElementById('enter').addEventListener('click', () => game.startSelected());
@@ -127,6 +157,11 @@ export class UI {
       button.classList.toggle('is-selected', !erase && button.dataset.part === kind);
     });
     document.getElementById('erase').classList.toggle('is-selected', erase);
+  }
+
+  setRepair(active) {
+    document.getElementById('repair').classList.toggle('is-selected', active);
+    document.getElementById('stage').dataset.tool = active ? 'repair' : 'build';
   }
 
   setMode(mode) {
@@ -176,6 +211,40 @@ export class UI {
     this.toastTimer = 2.6;
   }
 
+  /** The per-joint stress readout: selected weld or axle, its load, and the repair price. */
+  updateJointMeter() {
+    const game = this.game;
+    const joint = game.selectedJoint;
+    const meter = document.getElementById('joint-meter');
+    meter.style.display = game.mode === 'title' ? 'none' : '';
+    const scar = joint === null || joint === undefined
+      ? undefined
+      : game.world.scars.find((s) => s.joint === joint);
+    if (joint === null || joint === undefined || (joint.dead && scar === undefined)) {
+      meter.classList.add('is-idle');
+      meter.classList.remove('is-hot', 'is-broken');
+      document.getElementById('joint-kind').textContent = 'NO JOINT SELECTED';
+      document.getElementById('joint-pct').textContent = '--';
+      document.getElementById('joint-bar').style.width = '0%';
+      document.getElementById('joint-hint').textContent = 'F REPAIR TOOL · CLICK A WELD TO READ IT';
+      return;
+    }
+    const broken = scar !== undefined;
+    const ratio = broken ? 1 : Math.min(1, joint.load ?? 0);
+    const pct = Math.round(ratio * 100);
+    const cost = joint.type === 'revolute' ? 14 : 10;
+    meter.classList.remove('is-idle');
+    meter.classList.toggle('is-hot', !broken && ratio > 0.62);
+    meter.classList.toggle('is-broken', broken);
+    document.getElementById('joint-kind').textContent =
+      `${joint.type === 'revolute' ? 'AXLE' : 'WELD'} · ${joint.a.kind.toUpperCase()}—${joint.b.kind.toUpperCase()}`;
+    document.getElementById('joint-pct').textContent = broken ? 'BROKEN' : `${pct}%`;
+    document.getElementById('joint-bar').style.width = `${pct}%`;
+    document.getElementById('joint-hint').textContent = broken
+      ? `PEAK ${Math.round((joint.peak ?? 1) * 100)}% · F RE-WELDS IT FOR ${cost} SCRAP`
+      : `IMPACT STRESS · F REPAIRS A SNAPPED JOINT FOR ${cost} SCRAP`;
+  }
+
   update(dt) {
     const game = this.game;
     this.toastTimer -= dt;
@@ -183,21 +252,25 @@ export class UI {
 
     const world = game.world;
     if (world === null) return;
+    this.updateJointMeter();
     const stress = game.maxStress();
     const bodies = world.bodies.filter((b) => !b.isStatic).length;
     const modeText = game.mode === 'run' ? 'RUNNING' : game.mode === 'title' ? 'STANDBY' : 'EDIT';
     const elapsed = game.mode === 'run' || game.mode === 'paused' ? world.time : 0;
-    const key = `${modeText}|${bodies}|${elapsed.toFixed(1)}|${Math.round(stress)}|${game.level.mission.down}|${game.level.mission.complete}`;
+    const scrap = game.level.scrap;
+    const key = `${modeText}|${bodies}|${elapsed.toFixed(1)}|${Math.round(stress)}|${game.level.mission.down}|${game.level.mission.complete}|${scrap}`;
     if (key === this.last.hud) return;
     this.last.hud = key;
 
     document.getElementById('mode-label').textContent = modeText;
     document.getElementById('bodies').textContent = String(bodies);
+    document.getElementById('scrap').textContent = String(scrap);
     document.getElementById('clock').textContent = `${elapsed.toFixed(1)}s`;
     document.getElementById('stress').textContent = `${Math.round(stress * 100)}%`;
     const bar = document.getElementById('stress-bar');
     bar.style.width = `${Math.min(100, stress * 100)}%`;
     bar.classList.toggle('is-hot', stress > 0.62);
+    if (!document.getElementById('title').classList.contains('is-hidden')) this.refreshMissionBadges();
     const objective = document.getElementById('objective-state');
     if (game.level.mission.id === 'break') {
       objective.textContent = `${game.level.mission.down} / ${game.level.targets.length} MARKED CRATES DOWN`;

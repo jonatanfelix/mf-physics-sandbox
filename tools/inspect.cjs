@@ -17,7 +17,7 @@ const shots = [
   ['1-yard', '?shot=cover'],
   ['2-collapse', '?shot=collapse'],
   ['3-title', '?shot=title'],
-  ['4-stress', '?shot=stress'],
+  ['4-repair', '?shot=repair'],
 ];
 
 (async () => {

@@ -93,6 +93,31 @@ const check = (ok, message) => {
 
   await page.locator('#title-toggle').click();
   check(await page.locator('#title').isVisible(), 'contracts button returns to the board');
+
+  // The repair tool: a snapped bridge weld is re-laid in place and paid for in scrap.
+  await page.goto('http://127.0.0.1:8099/?shot=repair');
+  await page.waitForFunction('window.__scraplineReady === true');
+  const snapped = await page.evaluate(() => ({
+    scrap: window.scrapline.level.scrap,
+    joints: window.scrapline.world.joints.length,
+    scars: window.scrapline.world.scars.length,
+    x: Math.round(window.scrapline.world.scars[0].x),
+    y: Math.round(window.scrapline.world.scars[0].y),
+    tool: window.scrapline.tool,
+    meter: document.getElementById('joint-pct').textContent,
+  }));
+  check(snapped.tool === 'repair' && snapped.scars === 1, 'repair shot starts with a snapped weld selected');
+  check(snapped.meter === 'BROKEN', 'joint meter names the broken weld');
+  await page.mouse.click(snapped.x, snapped.y);
+  const patched = await page.evaluate(() => ({
+    scrap: window.scrapline.level.scrap,
+    joints: window.scrapline.world.joints.length,
+    scars: window.scrapline.world.scars.length,
+    toast: document.getElementById('toast').textContent,
+  }));
+  check(patched.scars === 0 && patched.joints === snapped.joints + 1, 'repair tool re-lays the snapped weld');
+  check(patched.scrap === snapped.scrap - 10, 'each weld repair costs 10 scrap');
+
   check(errors.length === 0, `no page errors (${errors.join('; ')})`);
   await browser.close();
   console.log('play-test passed');

@@ -1,5 +1,6 @@
 // Every pixel Scrapline draws: the dusk yard, its slabs and beacons, each part rendered from its
 // material, impact particles, the build-mode ghost and the frame that sells the weight.
+import { jointAnchor } from './physics.js';
 
 const W = 1280;
 const H = 720;
@@ -702,6 +703,14 @@ function drawBody(ctx, body, time) {
   if (body.kind === 'wheel' || body.kind === 'balloon') {
     if (body.kind === 'wheel') drawWheel(ctx, body);
     else drawBalloon(ctx, body, time);
+    const stress = body.stress ?? 0;
+    if (stress > 0.45) {
+      ctx.strokeStyle = `rgba(255, 76, 48, ${(stress - 0.45) * 1.2})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, body.radius + 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
     return;
   }
@@ -721,6 +730,16 @@ function drawBody(ctx, body, time) {
     roundedRect(ctx, -w / 2, -h / 2, w, h, 3);
     ctx.fill();
   }
+  // A part carrying an overloaded weld blushes red before the joint lets go.
+  const stress = body.stress ?? 0;
+  if (stress > 0.45) {
+    ctx.fillStyle = `rgba(255, 68, 44, ${(stress - 0.45) * 0.5})`;
+    roundedRect(ctx, -w / 2, -h / 2, w, h, 3);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255, 96, 64, ${(stress - 0.45) * 1.1})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -738,6 +757,153 @@ function drawShadows(ctx, world) {
     ctx.ellipse(body.x, top + 5, 24 * scale + 6, 6 * scale + 2, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.restore();
+}
+
+/** Weld stress colour: cool teal when calm, amber near the limit, hot red when it is about to go. */
+function stressColor(ratio) {
+  const t = Math.max(0, Math.min(1, ratio));
+  const from = t < 0.55
+    ? { r: 99, g: 215, b: 192 }
+    : { r: 242, g: 162, b: 74 };
+  const to = t < 0.55 ? { r: 242, g: 162, b: 74 } : { r: 255, g: 77, b: 58 };
+  const k = t < 0.55 ? t / 0.55 : (t - 0.55) / 0.45;
+  return `rgb(${Math.round(from.r + (to.r - from.r) * k)}, ${Math.round(from.g + (to.g - from.g) * k)}, ${Math.round(from.b + (to.b - from.b) * k)})`;
+}
+
+/** Stress each body inherits from the welds bolted to it, for the red overload tint. */
+function applyStressTint(world) {
+  for (const body of world.bodies) body.stress = 0;
+  for (const joint of world.joints) {
+    if (joint.dead) continue;
+    const load = joint.load ?? 0;
+    joint.a.stress = Math.max(joint.a.stress ?? 0, load);
+    joint.b.stress = Math.max(joint.b.stress ?? 0, load);
+  }
+  // Parts still hanging off a snapped weld stay flushed red until the joint is re-laid.
+  for (const scar of world.scars) {
+    scar.joint.a.stress = Math.max(scar.joint.a.stress ?? 0, 1);
+    scar.joint.b.stress = Math.max(scar.joint.b.stress ?? 0, 1);
+  }
+}
+
+/** Welds and axles as visible hardware: a stress-lit ring at the pin, red when it is failing. */
+function drawJoints(ctx, world, game, time) {
+  const selected = game.selectedJoint;
+  for (const joint of world.joints) {
+    if (joint.dead) continue;
+    const at = jointAnchor(joint);
+    const ratio = Math.max(0, Math.min(1, joint.load ?? 0));
+    const color = stressColor(ratio);
+    const mx = (at.ax + at.bx) / 2;
+    const my = (at.ay + at.by) / 2;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.55 + ratio * 0.45;
+    ctx.lineWidth = 2 + ratio * 2.4;
+    ctx.beginPath();
+    ctx.moveTo(at.ax, at.ay);
+    ctx.lineTo(at.bx, at.by);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(9, 16, 19, 0.85)';
+    ctx.beginPath();
+    ctx.arc(mx, my, 6 + ratio * 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2 + ratio * 2;
+    ctx.stroke();
+    if (joint.type === 'revolute') {
+      ctx.beginPath();
+      ctx.arc(mx, my, 2.4, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    if (selected === joint) {
+      ctx.strokeStyle = '#f7efd8';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(mx, my, 17, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${joint.type === 'revolute' ? 'AXLE' : 'WELD'} ${Math.round(ratio * 100)}%`, mx + 22, my - 5);
+    }
+    ctx.restore();
+  }
+  // Snapped joints keep a scar: a red crack, sparks and the repair prompt, until it is re-laid.
+  for (const scar of world.scars) {
+    const hot = selected === scar.joint;
+    const pulse = 0.65 + 0.35 * Math.sin(time * 9 + scar.time * 7);
+    ctx.save();
+    ctx.shadowColor = 'rgba(255, 90, 54, 0.85)';
+    ctx.shadowBlur = hot ? 22 : 12;
+    ctx.strokeStyle = `rgba(255, 92, 56, ${pulse})`;
+    ctx.lineWidth = 2.4;
+    const r = 10;
+    ctx.beginPath();
+    ctx.moveTo(scar.x - r, scar.y - 5);
+    ctx.lineTo(scar.x - 3, scar.y + 2);
+    ctx.lineTo(scar.x + 2, scar.y - 6);
+    ctx.lineTo(scar.x + r, scar.y + 4);
+    ctx.moveTo(scar.x - 2, scar.y - 10);
+    ctx.lineTo(scar.x + 3, scar.y + 9);
+    ctx.stroke();
+    // Sparks spitting out of the break.
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2 + time * 2.4;
+      const len = 5 + ((i * 37 + Math.floor(time * 30)) % 11);
+      ctx.strokeStyle = i % 2 === 0 ? '#ffd27a' : '#ff7b3d';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(scar.x + Math.cos(a) * 7, scar.y + Math.sin(a) * 7);
+      ctx.lineTo(scar.x + Math.cos(a) * (7 + len), scar.y + Math.sin(a) * (7 + len));
+      ctx.stroke();
+    }
+    if (hot) {
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#ffe3c4';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(scar.x, scar.y, 22, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ff8a5c';
+      ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('BROKEN WELD — F TO RE-LAY', scar.x + 28, scar.y + 4);
+    }
+    ctx.restore();
+  }
+}
+
+function drawRepairCursor(ctx, game) {
+  const p = game.pointer;
+  if (p === undefined) return;
+  const target = game.world.nearestJoint(p, 46);
+  const near = target !== null;
+  ctx.save();
+  ctx.strokeStyle = near ? 'rgba(255, 210, 150, 0.95)' : 'rgba(190, 230, 220, 0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash(near ? [] : [4, 5]);
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, near ? 16 : 12, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(p.x - 20, p.y);
+  ctx.lineTo(p.x - 10, p.y);
+  ctx.moveTo(p.x + 10, p.y);
+  ctx.lineTo(p.x + 20, p.y);
+  ctx.moveTo(p.x, p.y - 20);
+  ctx.lineTo(p.x, p.y - 10);
+  ctx.moveTo(p.x, p.y + 10);
+  ctx.lineTo(p.x, p.y + 20);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -901,7 +1067,9 @@ export function renderScene(ctx, game) {
   drawDecor(ctx, level.decor, time);
   drawPad(ctx, level.pad, time, level.skyPad);
   drawShadows(ctx, world);
+  applyStressTint(world);
   for (const body of world.bodies) drawBody(ctx, body, time);
+  drawJoints(ctx, world, game, time);
   if (level.mission && level.mission.id === 'break') {
     ctx.fillStyle = 'rgba(244, 214, 178, 0.9)';
     ctx.font = '700 14px "Cascadia Mono", Consolas, monospace';
@@ -912,7 +1080,8 @@ export function renderScene(ctx, game) {
     ctx.fillText('DEMOLITION CONTRACT', 700, 386);
   }
   drawParticles(ctx, effects);
-  if (mode === 'edit') drawGhost(ctx, builder);
+  if (mode === 'edit' && game.tool !== 'repair') drawGhost(ctx, builder);
+  if (game.tool === 'repair') drawRepairCursor(ctx, game);
   ctx.restore();
   drawVignette(ctx);
 }

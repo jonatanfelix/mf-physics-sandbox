@@ -74,6 +74,52 @@ export function buildRam(game) {
   thruster.autothrust = true;
 }
 
+/** A pit bridge whose center weld tears under a dropped wrecking anvil, frozen mid-collapse. */
+export function buildRepair(game) {
+  const world = game.world;
+  // Two crate piers carry a two-span deck over the pit. The center weld is the weak point.
+  part(world, 'crate', 430, 540);
+  part(world, 'crate', 850, 540);
+  const pierLTop = part(world, 'crate', 430, 494);
+  const pierRTop = part(world, 'crate', 850, 494);
+  const left = part(world, 'plank', 530, 430, 0, 220);
+  const right = part(world, 'plank', 750, 430, 0, 220);
+  world.weld(left, right, { x: 640, y: 430 });
+  world.weld(left, pierLTop, { x: 442, y: 450 });
+  world.weld(right, pierRTop, { x: 838, y: 450 });
+  part(world, 'crate', 560, 384);
+  part(world, 'crate', 720, 384);
+  const anvil = part(world, 'anvil', 640, 120);
+  anvil.vy = 620;
+  anvil.av = 0.6;
+}
+
+/**
+ * Run real physics until the first weld snaps, then a few more steps so the frame catches the
+ * structure sagging and the sparks still falling. Returns the fresh scar.
+ */
+function simulateUntilBreak(game, seconds, controls, after = 12) {
+  const steps = Math.round(seconds / STEP);
+  let scar = null;
+  for (let i = 0; i < steps; i += 1) {
+    game.world.step(STEP, controls);
+    game.level.mission.update(STEP);
+    if (game.world.scars.length > 0) {
+      scar = game.world.scars[0];
+      for (let k = 0; k < after; k += 1) {
+        game.world.step(STEP, controls);
+        game.level.mission.update(STEP);
+      }
+      break;
+    }
+  }
+  game.mode = 'run';
+  game.runStartedAt = 0;
+  game.frozen = true;
+  game.ui.setMode('run');
+  return scar;
+}
+
 export function buildStress(game) {
   const world = game.world;
   // A wheeled freight sled with live thrusters.
@@ -116,7 +162,9 @@ export function buildStress(game) {
 export function setupShowcase(game, name, params) {
   game.showcase = true;
   document.documentElement.classList.add('shot-mode');
-  const screen = name === 'title' ? 'free' : name === 'cover' ? 'drop' : name === 'collapse' ? 'break' : 'free';
+  const screen = name === 'title' ? 'free'
+    : name === 'cover' || name === 'repair' ? 'drop'
+      : name === 'collapse' ? 'break' : 'free';
   game.load(screen);
   game.ui.hideTitle();
   game.ui.hideComplete();
@@ -126,7 +174,10 @@ export function setupShowcase(game, name, params) {
     game.effects.reset();
     simulate(game, 1.0, { left: true, right: false, up: true });
     game.mode = 'title';
+    game.tool = 'build';
+    game.selectedJoint = null;
     game.ui.setMode('edit');
+    game.ui.setRepair(false);
     game.ui.showTitle();
     game.builder.cancel();
     return;
@@ -145,6 +196,18 @@ export function setupShowcase(game, name, params) {
     game.effects.reset();
     simulate(game, 1.35, { left: false, right: true, up: true });
     game.ui.setSelected('wheel', false);
+    return;
+  }
+
+  if (name === 'repair') {
+    buildRepair(game);
+    game.effects.reset();
+    const scar = simulateUntilBreak(game, 1.6, {}, 20);
+    game.tool = 'repair';
+    game.selectedJoint = scar === null ? null : scar.joint;
+    game.pointer = { x: scar === null ? 640 : scar.x, y: scar === null ? 500 : scar.y };
+    game.ui.setSelected('plank', false);
+    game.ui.setRepair(true);
     return;
   }
 

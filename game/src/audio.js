@@ -76,6 +76,11 @@ export class YardAudio {
     this.tone(90, 0.1, 'sawtooth', 0.1, -30);
   }
 
+  repair() {
+    this.tone(180, 0.12, 'square', 0.12, 180);
+    this.noiseBurst(0.12, 0.12, 2600, 1.4);
+  }
+
   thud(force) {
     const power = Math.min(1, force / 6000);
     this.tone(64 + power * 30, 0.14 + power * 0.1, 'sine', 0.2 + power * 0.35, -26);

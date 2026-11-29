@@ -26,6 +26,7 @@
       <div id="meters">
         <div class="meter"><span class="meter-label">MODE</span><b id="mode-label">EDIT</b></div>
         <div class="meter"><span class="meter-label">PARTS</span><b id="bodies">0</b></div>
+        <div class="meter scrap"><span class="meter-label">SCRAP</span><b id="scrap">0</b></div>
         <div class="meter stress"><span class="meter-label">WELD STRESS</span><span class="bar"><i id="stress-bar"></i></span><b id="stress">0%</b></div>
         <div class="meter"><span class="meter-label">CLOCK</span><b id="clock">0.0s</b></div>
       </div>
@@ -40,17 +41,26 @@
     </aside>
 
     <div id="result">PHYSICS PAUSED</div>
+
+    <aside id="joint-meter" class="is-idle" aria-live="polite">
+      <span class="jm-kicker">SELECTED JOINT · STRESS</span>
+      <div class="jm-row"><b id="joint-kind">NO JOINT SELECTED</b><span id="joint-pct">--</span></div>
+      <span class="jm-bar"><i id="joint-bar"></i></span>
+      <span id="joint-hint">F REPAIR TOOL · CLICK A WELD TO READ IT</span>
+    </aside>
+
     <div id="toast"></div>
 
     <div id="toolbar">
       <div id="parts" role="toolbar" aria-label="Parts"></div>
       <div id="actions">
         <button id="run" class="action primary" type="button">RUN TEST <kbd>SPACE</kbd></button>
+        <button id="repair" class="action" type="button">REPAIR <kbd>F</kbd></button>
         <button id="erase" class="action" type="button">ERASE <kbd>X</kbd></button>
         <button id="reset" class="action" type="button">RESET <kbd>R</kbd></button>
         <button id="title-toggle" class="action ghost" type="button">CONTRACTS</button>
       </div>
-      <div id="hint">DRAG a beam to stretch it · <kbd>Q</kbd><kbd>E</kbd> rotate · right-click erases · arrow keys drive wheels · <kbd>W</kbd> fires thrusters</div>
+      <div id="hint">IMPACTS CRACK WELDS AND PARTS · <kbd>F</kbd> REPAIRS A SNAPPED JOINT OR PART FOR SCRAP · <kbd>Q</kbd><kbd>E</kbd> rotate · arrows drive wheels · <kbd>W</kbd> thrusters</div>
     </div>
   </div>
 
@@ -76,6 +86,7 @@
         <span><kbd>SPACE</kbd> run / pause</span>
         <span><kbd>A</kbd><kbd>D</kbd> drive wheels</span>
         <span><kbd>W</kbd> thrusters</span>
+        <span><kbd>F</kbd> repair cracks</span>
         <span><kbd>R</kbd> reset</span>
         <span class="build-note">built with a hand-written rigid-body engine · no images, no sound files, no network</span>
       </div>

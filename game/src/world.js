@@ -1,7 +1,7 @@
 // The yard's world: bodies, joints, forces, contacts and breakage. Builders add parts, the game
 // presses run, and the world turns force into consequences with the engine in physics.js.
 import {
-  Body, Contact, GRAVITY, RevoluteJoint, WeldJoint, clampVelocity, collide,
+  Body, Contact, GRAVITY, RevoluteJoint, WeldJoint, clampVelocity, collide, jointAnchor,
 } from './physics.js';
 import { PARTS, makePart } from './parts.js';
 
@@ -23,6 +23,7 @@ export class World {
   constructor(seed = 20261129) {
     this.bodies = [];
     this.joints = [];
+    this.scars = [];
     this.contacts = [];
     this.time = 0;
     this.seed = seed;
@@ -41,6 +42,7 @@ export class World {
   clear() {
     this.bodies.length = 0;
     this.joints.length = 0;
+    this.scars.length = 0;
     this.contacts.length = 0;
     this.time = 0;
   }
@@ -73,6 +75,7 @@ export class World {
     }
     this.bodies = this.bodies.filter((b) => b !== body);
     this.joints = this.joints.filter((j) => !j.dead);
+    this.scars = this.scars.filter((s) => s.joint.a !== body && s.joint.b !== body);
     if (this.onDestroy && body.kind !== 'ground') this.onDestroy(body);
   }
 
@@ -172,6 +175,78 @@ export class World {
     return added;
   }
 
+  /** Joints bolted to one body, for routing impact energy into their welds. */
+  jointsOn(body) {
+    const list = [];
+    for (const joint of this.joints) {
+      if (!joint.dead && (joint.a === body || joint.b === body)) list.push(joint);
+    }
+    return list;
+  }
+
+  /** The closest intact joint or broken-joint scar to a point, for the repair tool. */
+  nearestJoint(point, maxDistance) {
+    let best = null;
+    let bestDist = maxDistance;
+    for (const joint of this.joints) {
+      if (joint.dead) continue;
+      const at = jointAnchor(joint);
+      const dist = Math.hypot((at.ax + at.bx) / 2 - point.x, (at.ay + at.by) / 2 - point.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { joint, broken: false, x: (at.ax + at.bx) / 2, y: (at.ay + at.by) / 2 };
+      }
+    }
+    for (const scar of this.scars) {
+      const dist = Math.hypot(scar.x - point.x, scar.y - point.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { joint: scar.joint, broken: true, x: scar.x, y: scar.y };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Re-bolt a snapped joint where the two bodies are now. Returns the fresh joint, or null when a
+   * body is gone or the pair was already reconnected. The caller pays the scrap.
+   */
+  repairJoint(joint) {
+    const scar = this.scars.find((s) => s.joint === joint);
+    if (scar === undefined || joint.a.dead || joint.b.dead) return null;
+    if (this.connected(joint.a, joint.b)) return null;
+    const anchor = { x: (joint.a.x + joint.b.x) / 2, y: (joint.a.y + joint.b.y) / 2 };
+    let repaired;
+    if (joint.type === 'revolute') {
+      repaired = new RevoluteJoint(joint.a, joint.b, anchor, { noReaction: joint.b.kind === 'wheel' });
+    } else {
+      repaired = new WeldJoint(joint.a, joint.b, anchor);
+    }
+    repaired.breakForce = joint.breakForce;
+    repaired.maxHealth = joint.breakForce;
+    this.joints.push(repaired);
+    this.scars = this.scars.filter((s) => s !== scar);
+    return repaired;
+  }
+
+  /** Patch a part back to full health in place. Returns false when it is already whole. */
+  repairBody(body) {
+    if (body.dead || body.health >= body.maxHealth) return false;
+    body.health = body.maxHealth;
+    body.damageFlash = 0;
+    return true;
+  }
+
+  /** Snap a joint: keep its scar for the repair tool, drop it from the solver. */
+  breakJoint(joint, ratio = 1) {
+    if (joint.dead) return;
+    const at = jointAnchor(joint);
+    joint.dead = true;
+    joint.broken = true;
+    this.scars.push({ joint, x: (at.ax + at.bx) / 2, y: (at.ay + at.by) / 2, time: this.time });
+    if (this.onBreak) this.onBreak(joint, joint.a, joint.b, ratio);
+  }
+
   /** One physics step: gravity, controls, contacts, joints, breakage. */
   step(dt, controls = { left: false, right: false, up: false }) {
     const bodies = this.bodies;
@@ -255,7 +330,7 @@ export class World {
     }
 
     this.resolveContacts(dt);
-    this.resolveJoints();
+    this.resolveJoints(dt);
     this.prune();
     this.time += dt;
   }
@@ -273,8 +348,13 @@ export class World {
         }
       }
       if (force > 1600 && dt > 0) {
+        // Impacts shunt energy into every weld on the struck parts: joints take damage from hits,
+        // not just from the solver's own constraint load.
+        const fatigue = Math.max(0, force - 1800) * dt * 0.00042;
         for (const body of [contact.a, contact.b]) {
-          if (body.isStatic || body.kind === 'cargo' || body.kind === 'anvil') continue;
+          if (body.isStatic) continue;
+          for (const joint of this.jointsOn(body)) joint.fatigue += fatigue;
+          if (body.kind === 'cargo' || body.kind === 'anvil') continue;
           const tolerance = body.kind === 'plank' ? 4200 : 2300;
           if (force > tolerance) {
             body.health -= (force - tolerance) * 0.035;
@@ -287,12 +367,15 @@ export class World {
     }
   }
 
-  resolveJoints() {
+  resolveJoints(dt) {
     for (const joint of this.joints) {
       if (joint.dead) continue;
-      if (joint.breakForce !== Infinity && joint.stress > joint.breakForce) {
-        joint.dead = true;
-        if (this.onBreak) this.onBreak(joint, joint.a, joint.b, joint.stress / joint.breakForce);
+      joint.load = Math.min(1, joint.stress / joint.breakForce);
+      joint.peak = Math.max(joint.peak, joint.load);
+      // Sustained overload work-hardens a weld until it snaps; sudden hits add fatigue directly.
+      if (joint.load > 0.55) joint.fatigue += (joint.load - 0.55) * dt * 1.2;
+      if (joint.load >= 1 || joint.fatigue >= 1) {
+        this.breakJoint(joint, Math.max(1, joint.stress / joint.breakForce));
       }
     }
     if (this.joints.some((j) => j.dead)) {

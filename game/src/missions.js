@@ -11,6 +11,7 @@ export const LEVELS = [
     tag: 'HAULAGE 01',
     brief: 'A freight case sits on the west slab. The beacon pad is across the pit, east. Bolt something together that gets it there in one piece.',
     objective: 'Deliver the freight case to the beacon pad.',
+    scrap: 170, goal: { kind: 'freight', target: 1 },
   },
   {
     id: 'break',
@@ -18,6 +19,7 @@ export const LEVELS = [
     tag: 'DEMOLITION 02',
     brief: 'Three marked crates are stacked on the center tower. Knock every one of them clear of the platform. Iron is your friend.',
     objective: 'Topple all three marked crates.',
+    scrap: 150, goal: { kind: 'crates', target: 3 },
   },
   {
     id: 'sky',
@@ -25,6 +27,7 @@ export const LEVELS = [
     tag: 'AIRFREIGHT 03',
     brief: 'The east dock is up in the gantry, too high to bridge. Balloons and thrusters are stocked for a reason.',
     objective: 'Land the freight case on the sky dock.',
+    scrap: 190, goal: { kind: 'freight', target: 1 },
   },
   {
     id: 'free',
@@ -32,6 +35,7 @@ export const LEVELS = [
     tag: 'OPEN YARD',
     brief: 'No contract, no clock. The whole yard, every part, and as much chaos as the engine will hold.',
     objective: 'Build it. Break it.',
+    scrap: 320, goal: { kind: 'free', target: 0 },
   },
 ];
 
@@ -80,6 +84,8 @@ export function createLevel(id, seed = 20261129) {
     brief: def.brief,
     objective: def.objective,
     world,
+    scrap: def.scrap,
+    goal: def.goal,
     cargo: null,
     targets: [],
     pad: null,

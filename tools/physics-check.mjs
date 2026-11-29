@@ -65,4 +65,30 @@ function settle(world, seconds, controls = {}) {
   assert.ok(Math.abs(a.y - b.y) < 12, 'weld should hold the pair level');
 }
 
+// A dropped anvil overloads a bridge weld until it snaps; the scar is then re-laid in place.
+{
+  const world = new World(6);
+  world.addStatic(640, 643, 1280, 154);
+  const pierL = makePart('crate', 430, 540);
+  const pierR = makePart('crate', 850, 540);
+  const left = makePart('plank', 530, 500, 0, 220);
+  const right = makePart('plank', 750, 500, 0, 220);
+  world.addBody(pierL);
+  world.addBody(pierR);
+  world.addBody(left);
+  world.addBody(right);
+  world.weld(left, right, { x: 640, y: 500 });
+  world.weld(left, pierL, { x: 442, y: 512 });
+  world.weld(right, pierR, { x: 838, y: 512 });
+  const dropped = world.addPart('anvil', 640, 120);
+  dropped.vy = 620;
+  dropped.av = 0.6;
+  for (let i = 0; i < Math.round(1.6 / STEP) && world.scars.length === 0; i += 1) world.step(STEP);
+  console.log('impact break', world.scars.length, world.scars.map((s) => `${s.x.toFixed(0)},${s.y.toFixed(0)}`).join(' '));
+  assert.ok(world.scars.length > 0, 'a dropped anvil should snap a bridge weld');
+  const repaired = world.repairJoint(world.scars[0].joint);
+  assert.ok(repaired !== null && world.scars.length === 0, 'repairJoint should re-lay the snapped weld');
+  assert.ok(world.joints.includes(repaired), 'the repaired weld joins the solver');
+}
+
 console.log('physics checks passed');
